@@ -27,6 +27,7 @@ public static class AttendanceModuleRegistration
         services.AddScoped<IAttendanceSummaryQuery, AttendanceSummaryQueryService>();
         // Dashboard query for API
         services.AddScoped< Contracts.IAttendanceDashboardQuery, AttendanceSummaryQueryService>();
+        services.AddScoped<Contracts.IEmployeeJobCardQuery, AttendanceSummaryQueryService>();
         // Overtime request handlers and repository
         services.AddScoped<Application.Interfaces.Repositories.IOvertimeRequestRepository, OvertimeRequestRepository>();
         services.AddScoped<Application.OvertimeRequests.Handlers.OvertimeRequestCommandHandler>();

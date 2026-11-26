@@ -35,6 +35,9 @@ public class AttendanceDbContext : DbContext
     public DbSet<MstDepartment> MstDepartments => Set<MstDepartment>();
     public DbSet<MstSection> MstSections => Set<MstSection>();
     public DbSet<MstDesignation> MstDesignations => Set<MstDesignation>();
+    public DbSet<MstGrade> MstGrades => Set<MstGrade>();
+    public DbSet<MstUnit> MstUnits => Set<MstUnit>();
+    public DbSet<MstSubunit> MstSubunits => Set<MstSubunit>();
     public DbSet<HrmEmployeeDocument> HrmEmployeeDocuments => Set<HrmEmployeeDocument>();
     public DbSet<WfWorkflowTransaction> WfWorkflowTransactions => Set<WfWorkflowTransaction>();
     public DbSet<WfWorkflowAttachment> WfWorkflowAttachments => Set<WfWorkflowAttachment>();
