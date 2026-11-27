@@ -435,6 +435,7 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
 
             var header = new EmployeeJobCardHeader(
                 employee.Id,
+                employee.EmployeeCode,
                 employee.EmployeeName,
                 dimension,
                 designation,

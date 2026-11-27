@@ -21,6 +21,7 @@ public record EmployeeJobCardResult(
 
 public record EmployeeJobCardHeader(
     string EmployeeId,
+    string EmployeeCode,
     string EmployeeName,
     string Dimension,
     string Designation,
