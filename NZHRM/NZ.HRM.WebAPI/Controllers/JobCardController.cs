@@ -1,5 +1,8 @@
 using Microsoft.AspNetCore.Mvc;
 using NZ.Attendance.Infrastructure.Contracts;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 
 namespace NZ.HRM.WebAPI.Controllers;
 
@@ -14,27 +17,28 @@ public class JobCardController : ControllerBase
         _jobCardQuery = jobCardQuery;
     }
 
-    // Returns monthly job card for an employee: header info, daily attendance rows and totals.
-    [HttpGet("{employeeId}")]
-    [ProducesResponseType(typeof(EmployeeJobCardResult), StatusCodes.Status200OK)]
+    // Returns monthly job cards for one or more employees: header info, daily attendance rows and totals.
+    [HttpGet]
+    [ProducesResponseType(typeof(IEnumerable<EmployeeJobCardResult>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetMonthlyJobCard(
-        string employeeId,
+    public async Task<IActionResult> GetMonthlyJobCards(
+        [FromQuery] List<string> employeeIds,
         [FromQuery] int year,
         [FromQuery] int month)
     {
-        if (string.IsNullOrWhiteSpace(employeeId))
-            return BadRequest(new { code = "EMPLOYEE_REQUIRED", message = "EmployeeId is required." });
+        if (employeeIds == null || employeeIds.Count == 0 || employeeIds.All(string.IsNullOrWhiteSpace))
+            return BadRequest(new { code = "EMPLOYEE_REQUIRED", message = "At least one employeeId is required." });
 
         if (month < 1 || month > 12)
             return BadRequest(new { code = "INVALID_MONTH", message = "Month must be between 1 and 12." });
 
-        var result = await _jobCardQuery.GetMonthlyJobCardAsync(employeeId, year, month, cancellationToken: default);
+        var results = await _jobCardQuery.GetMonthlyJobCardsAsync(employeeIds, year, month, cancellationToken: default);
 
-        if (result == null)
-            return NotFound(new { code = "EMPLOYEE_NOT_FOUND", message = "Employee not found." });
+        var resultList = results.ToList();
+        if (resultList.Count == 0)
+            return NotFound(new { code = "EMPLOYEES_NOT_FOUND", message = "No matching employees found." });
 
-        return Ok(result);
+        return Ok(resultList);
     }
 }
