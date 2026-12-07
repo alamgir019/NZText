@@ -250,12 +250,13 @@ public class PunchPollingBackgroundService : BackgroundService
         var processedPunches = new List<AttProcessedPunch>();
 
         var shifts = await dbContext.MstShifts.ToListAsync(cancellationToken);
+        var shiftsById = shifts.ToDictionary(s => s.Id, s => s);
 
         foreach (var employeeId in employeeIds)
         {
             var empPunches = rawPunches
                 .Where(p => p.EmployeeId == employeeId)
-                .Select(p => (p.PunchDate, p.PunchTime));
+                .Select(p => (p.PunchDate, p.PunchTime, p.PunchType));
 
             var shiftByDate = shiftRosters
                 .Where(r => r.EmployeeId == employeeId)
@@ -295,7 +296,8 @@ public class PunchPollingBackgroundService : BackgroundService
                 empPunches,
                 holidayDates,
                 shiftByDate,
-                weeklyOffMap.ContainsKey(employeeId) ? weeklyOffMap[employeeId] : new HashSet<DayOfWeek>());
+                weeklyOffMap.ContainsKey(employeeId) ? weeklyOffMap[employeeId] : new HashSet<DayOfWeek>(),
+                shiftsById);
 
             allRecords.AddRange(records);
 

@@ -322,20 +322,6 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
             .ToListAsync(cancellationToken);
         var recordsByEmployee = allRecords.GroupBy(r => r.EmployeeId).ToDictionary(g => g.Key, g => g.ToList());
 
-        // Read processed individual punches. The processing pipeline preserves
-        // the original punch date/time and punch type while applying the
-        // attendance-day boundary.
-        var processedPunches = await _context.AttProcessedPunches
-            .Where(p => ids.Contains(p.EmployeeId)
-                     && p.PunchDate >= from.AddDays(-1)
-                     && p.PunchDate <= to.AddDays(1))
-            .OrderBy(p => p.PunchDate)
-            .ThenBy(p => p.AdjustedPunchTime)
-            .ToListAsync(cancellationToken);
-        var processedPunchesByEmployee = processedPunches
-            .GroupBy(p => p.EmployeeId!)
-            .ToDictionary(g => g.Key, g => g.ToList());
-
         // Resolve lookups once for all employees to avoid repeated queries
         var departmentIds = employments.Select(e => e.DepartmentId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
         var designationIds = employments.Select(e => e.DesignationId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
@@ -378,8 +364,6 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
             employmentsByEmployee.TryGetValue(employee.Id, out var employment);
             recordsByEmployee.TryGetValue(employee.Id, out var records);
             records ??= new List<AttProcessedAttendance>();
-            processedPunchesByEmployee.TryGetValue(employee.Id, out var employeeProcessedPunches);
-            employeeProcessedPunches ??= new List<AttProcessedPunch>();
 
             // Resolve department/designation/grade/unit/subunit names
             string department = string.Empty;
@@ -422,75 +406,22 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
             {
                 shiftsById.TryGetValue(r.ShiftId ?? string.Empty, out var shift);
 
-                // The attendance day changes at 06:00, with the configured grace
-                // period included in the boundary. For example, with 30 minutes
-                // grace, a punch before 06:30 belongs to the previous day.
-                var attendanceDayCutoff = new TimeOnly(6, 0)
-                    .AddMinutes(shift?.GraceMinutes > 0 ? shift.GraceMinutes : GracePeriodMinutes);
-
-                DateOnly GetAttendanceDate(AttProcessedPunch punch) =>
-                    punch.AdjustedPunchTime < attendanceDayCutoff
-                        ? punch.PunchDate.AddDays(-1)
-                        : punch.PunchDate;
-
-                var attendanceDayPunches = employeeProcessedPunches
-                    .Where(p => GetAttendanceDate(p) == r.AttendanceDate)
-                    .OrderBy(p => p.PunchDate)
-                    .ThenBy(p => p.AdjustedPunchTime)
-                    .ToList();
-
-                var inPunch = attendanceDayPunches
-                    .Where(p => string.Equals(p.PunchType, "In", StringComparison.OrdinalIgnoreCase))
-                    .FirstOrDefault();
-
-                var outPunch = attendanceDayPunches
-                    .Where(p => string.Equals(p.PunchType, "Out", StringComparison.OrdinalIgnoreCase)
-                             && inPunch != null
-                             && p.PunchDate.ToDateTime(p.AdjustedPunchTime) >= inPunch.PunchDate.ToDateTime(inPunch.AdjustedPunchTime)
-                             && (p.PunchDate.ToDateTime(p.AdjustedPunchTime) - inPunch.PunchDate.ToDateTime(inPunch.AdjustedPunchTime)).TotalHours <= 24)
-                    .LastOrDefault();
-
-                var actualInTime = inPunch != null
-                    ? inPunch.PunchDate.ToDateTime(inPunch.AdjustedPunchTime)
-                    : r.ActualInTime;
-                var actualOutTime = outPunch != null
-                    ? outPunch.PunchDate.ToDateTime(outPunch.AdjustedPunchTime)
-                    : (inPunch == null ? r.ActualOutTime : null);
-
-                var hasProcessedPunches = attendanceDayPunches.Count > 0;
-                var status = r.AttendanceStatus;
-                if (hasProcessedPunches && (inPunch == null || outPunch == null))
-                    status = "Missing Punch";
-                else if (hasProcessedPunches && inPunch != null && outPunch != null)
-                    status = "Present";
-
-                var elapsedHours = actualInTime.HasValue && actualOutTime.HasValue
-                    ? (decimal)(actualOutTime.Value - actualInTime.Value).TotalHours
-                    : 0m;
-                var fullDayHours = shift?.FullDayHours > 0 ? shift.FullDayHours : 8m;
-                var dutyHours = Math.Min(Math.Max(elapsedHours, 0m), fullDayHours);
-                var overtimeHours = elapsedHours > fullDayHours
-                    ? Math.Floor(elapsedHours - fullDayHours)
-                    : 0m;
-
-                string? duration = null;
-                if (actualInTime.HasValue && actualOutTime.HasValue)
-                {
-                    var dutyTime = TimeSpan.FromHours((double)dutyHours);
-                    duration = $"{(int)dutyTime.TotalHours:D2}:{dutyTime.Minutes:D2}";
-                }
+                var dutyTime = TimeSpan.FromHours((double)r.WorkedHours);
+                var duration = r.ActualInTime.HasValue && r.ActualOutTime.HasValue
+                    ? $"{(int)dutyTime.TotalHours:D2}:{dutyTime.Minutes:D2}"
+                    : null;
 
                 return new EmployeeJobCardDay(
                     r.AttendanceDate,
                     r.AttendanceDate.ToString("dd/MM/yyyy") + " " + r.AttendanceDate.DayOfWeek.ToString().Substring(0, 2),
-                    status,
-                    actualInTime.HasValue ? TimeOnly.FromDateTime(actualInTime.Value) : null,
+                    r.AttendanceStatus,
+                    r.ActualInTime.HasValue ? TimeOnly.FromDateTime(r.ActualInTime.Value) : null,
                     shift?.StartTime,
                     shift?.EndTime,
-                    actualOutTime,
-                    actualOutTime.HasValue ? TimeOnly.FromDateTime(actualOutTime.Value) : null,
+                    r.ActualOutTime,
+                    r.ActualOutTime.HasValue ? TimeOnly.FromDateTime(r.ActualOutTime.Value) : null,
                     duration,
-                    hasProcessedPunches ? overtimeHours : r.OtPayableHours);
+                    r.OtPayableHours);
             }).ToList();
 
             var presentDays = days.Count(d => d.Status == "P" || d.Status == "Present");
@@ -498,10 +429,7 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
             var leaveDays = days.Count(d => d.Status == "L" || d.Status == "Leave");
             var gazetteHolidayDays = days.Count(d => d.Status == "GH" || d.Status == "Holiday");
             var weeklyHolidayDays = days.Count(d => d.Status == "WH" || d.Status == "WeeklyOff");
-            var totalWorkedHours = days.Sum(d =>
-                d.Duration == null
-                    ? 0m
-                    : decimal.Parse(d.Duration.Split(':')[0]) + decimal.Parse(d.Duration.Split(':')[1]) / 60m);
+            var totalWorkedHours = records.Sum(r => r.WorkedHours);
             var totalOtHours = days.Sum(d => d.OtPayableHours);
 
             var header = new EmployeeJobCardHeader(
