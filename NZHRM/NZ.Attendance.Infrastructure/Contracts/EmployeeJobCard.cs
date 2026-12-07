@@ -40,6 +40,7 @@ public record EmployeeJobCardDay(
     TimeOnly? ShiftStartTime,
     TimeOnly? ShiftEndTime,
     DateTime? ActualOutTime,
+    TimeOnly? ActualOutTimeOnly,
     string? Duration,
     decimal OtPayableHours);
 

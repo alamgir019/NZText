@@ -205,9 +205,9 @@ public class PunchPollingBackgroundService : BackgroundService
 
         var rawPunches = await dbContext.AttRawPunches
             .Where(p => employeeIds.Contains(p.EmployeeId!)
-                     && p.PunchDate >= from
-                     && p.PunchDate <= to)
-            .Select(p => new { p.EmployeeId, p.PunchDate, p.PunchTime })
+                     && p.PunchDate >= from.AddDays(-1)
+                     && p.PunchDate <= to.AddDays(1))
+            .Select(p => new { p.Id, p.EmployeeId, p.PunchDate, p.PunchTime, p.PunchType })
             .ToListAsync(cancellationToken);
 
         var holidayDates = await dbContext.LevHolidayCalendars
@@ -247,6 +247,9 @@ public class PunchPollingBackgroundService : BackgroundService
 
         var processor = new AttendanceProcessingService();
         var allRecords = new List<AttProcessedAttendance>();
+        var processedPunches = new List<AttProcessedPunch>();
+
+        var shifts = await dbContext.MstShifts.ToListAsync(cancellationToken);
 
         foreach (var employeeId in employeeIds)
         {
@@ -295,13 +298,54 @@ public class PunchPollingBackgroundService : BackgroundService
                 weeklyOffMap.ContainsKey(employeeId) ? weeklyOffMap[employeeId] : new HashSet<DayOfWeek>());
 
             allRecords.AddRange(records);
+
+            var existingProcessedPunchIds = await dbContext.AttProcessedPunches
+                .Where(p => p.EmployeeId == employeeId
+                         && rawPunches.Select(x => x.Id).Contains(p.RawPunchId))
+                .Select(p => p.RawPunchId)
+                .ToHashSetAsync(cancellationToken);
+
+            foreach (var punch in rawPunches.Where(p => p.EmployeeId == employeeId))
+            {
+                if (existingProcessedPunchIds.Contains(punch.Id))
+                    continue;
+
+                var attendanceDate = GetAttendanceDate(punch.PunchDate, punch.PunchTime, shiftByDate, shifts);
+                shiftByDate.TryGetValue(attendanceDate, out var punchShiftId);
+
+                processedPunches.Add(new AttProcessedPunch
+                {
+                    EmployeeId = employeeId,
+                    RawPunchId = punch.Id,
+                    ShiftId = punchShiftId,
+                    PunchDate = punch.PunchDate,
+                    RawPunchTime = punch.PunchTime,
+                    AdjustedPunchTime = punch.PunchTime,
+                    PunchType = string.IsNullOrWhiteSpace(punch.PunchType) ? "Unknown" : punch.PunchType
+                });
+            }
         }
 
         await dbContext.AttProcessedAttendances.AddRangeAsync(allRecords, cancellationToken);
+        await dbContext.AttProcessedPunches.AddRangeAsync(processedPunches, cancellationToken);
         await dbContext.SaveChangesAsync(cancellationToken);
 
         _logger.LogInformation(
             "Processed attendance for {EmployeeCount} employees covering {DateCount} days ({From} – {To}). Total records: {Count}",
             employeeIds.Count, dateRange.Count, from, to, allRecords.Count);
+    }
+
+    private static DateOnly GetAttendanceDate(
+        DateOnly punchDate,
+        TimeOnly punchTime,
+        IReadOnlyDictionary<DateOnly, string> shiftByDate,
+        IReadOnlyCollection<MstShift> shifts)
+    {
+        shiftByDate.TryGetValue(punchDate, out var shiftId);
+        var shift = shifts.FirstOrDefault(s => s.Id == shiftId);
+        var graceMinutes = shift?.GraceMinutes > 0 ? shift.GraceMinutes : 30;
+        var cutoff = new TimeOnly(6, 0).AddMinutes(graceMinutes);
+
+        return punchTime < cutoff ? punchDate.AddDays(-1) : punchDate;
     }
 }

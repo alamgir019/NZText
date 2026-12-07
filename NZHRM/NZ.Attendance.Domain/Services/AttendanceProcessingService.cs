@@ -5,7 +5,8 @@ namespace NZ.Attendance.Domain.Services;
 
 public class AttendanceProcessingService
 {
-    private const int AttendanceBoundaryHour = 7;
+    private const int AttendanceBoundaryHour = 6;
+    private const int AttendanceBoundaryMinute = 30;
     private const int MaxGroupingHours = 18;
     private const int FilterMinutes = 10;
 
@@ -35,7 +36,8 @@ public class AttendanceProcessingService
         foreach (var dateKey in grouped.Keys.OrderBy(d => d).ToArray())
         {
             var punches      = grouped[dateKey];
-            var earlyPunches = punches.Where(p => p.Hour < AttendanceBoundaryHour).ToList();
+            var attendanceBoundary = new TimeSpan(AttendanceBoundaryHour, AttendanceBoundaryMinute, 0);
+            var earlyPunches = punches.Where(p => p.TimeOfDay < attendanceBoundary).ToList();
 
             if (earlyPunches.Count == 0) continue;
 
