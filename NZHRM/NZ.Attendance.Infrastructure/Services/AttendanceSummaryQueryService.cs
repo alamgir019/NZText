@@ -418,6 +418,7 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
                     r.ActualInTime.HasValue ? TimeOnly.FromDateTime(r.ActualInTime.Value) : null,
                     shift?.StartTime,
                     shift?.EndTime,
+                    shift?.ShiftName,
                     r.ActualOutTime,
                     r.ActualOutTime.HasValue ? TimeOnly.FromDateTime(r.ActualOutTime.Value) : null,
                     duration,
