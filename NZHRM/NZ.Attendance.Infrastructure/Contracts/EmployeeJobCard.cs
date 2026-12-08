@@ -39,6 +39,7 @@ public record EmployeeJobCardDay(
     TimeOnly? ActualInTime,
     TimeOnly? ShiftStartTime,
     TimeOnly? ShiftEndTime,
+    string? ShiftName,
     DateTime? ActualOutTime,
     TimeOnly? ActualOutTimeOnly,
     string? Duration,
