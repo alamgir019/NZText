@@ -8,9 +8,11 @@ namespace NZ.Attendance.Infrastructure.Contracts;
 public interface IEmployeeJobCardQuery
 {
     Task<IEnumerable<EmployeeJobCardResult>> GetMonthlyJobCardsAsync(
-        IEnumerable<string> employeeIds,
+        IEnumerable<string>? employeeIds,
         int year,
         int month,
+        string? designationId = null,
+        string? sectionId = null,
         CancellationToken cancellationToken = default);
 }
 

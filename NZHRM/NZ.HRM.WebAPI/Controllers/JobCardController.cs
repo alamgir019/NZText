@@ -23,17 +23,24 @@ public class JobCardController : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetMonthlyJobCards(
-        [FromQuery] List<string> employeeIds,
+        [FromQuery] List<string>? employeeIds,
         [FromQuery] int year,
-        [FromQuery] int month)
+        [FromQuery] int month,
+        [FromQuery] string? designationId = null,
+        [FromQuery] string? sectionId = null)
     {
-        if (employeeIds == null || employeeIds.Count == 0 || employeeIds.All(string.IsNullOrWhiteSpace))
-            return BadRequest(new { code = "EMPLOYEE_REQUIRED", message = "At least one employeeId is required." });
+        var hasEmployees = employeeIds != null && employeeIds.Any(id => !string.IsNullOrWhiteSpace(id));
+        var hasDesignation = !string.IsNullOrWhiteSpace(designationId);
+        var hasSection = !string.IsNullOrWhiteSpace(sectionId);
+
+        if (!hasEmployees && !hasDesignation && !hasSection)
+            return BadRequest(new { code = "FILTER_REQUIRED", message = "Provide employeeIds, designationId, or sectionId." });
 
         if (month < 1 || month > 12)
             return BadRequest(new { code = "INVALID_MONTH", message = "Month must be between 1 and 12." });
 
-        var results = await _jobCardQuery.GetMonthlyJobCardsAsync(employeeIds, year, month, cancellationToken: default);
+        var results = await _jobCardQuery.GetMonthlyJobCardsAsync(
+            employeeIds, year, month, designationId, sectionId, cancellationToken: default);
 
         var resultList = results.ToList();
         if (resultList.Count == 0)

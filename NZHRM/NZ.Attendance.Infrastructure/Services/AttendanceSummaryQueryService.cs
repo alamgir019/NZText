@@ -290,12 +290,38 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
     }
 
     public async Task<IEnumerable<EmployeeJobCardResult>> GetMonthlyJobCardsAsync(
-        IEnumerable<string> employeeIds,
-        int year,
-        int month,
-        CancellationToken cancellationToken = default)
+    IEnumerable<string>? employeeIds,
+    int year,
+    int month,
+    string? designationId = null,
+    string? sectionId = null,
+    CancellationToken cancellationToken = default)
     {
-        var ids = employeeIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
+        var ids = employeeIds?
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct()
+            .ToList() ?? new List<string>();
+
+        if (!ids.Any())
+        {
+            var empQuery = _context.HrmEmployeeEmployments.AsQueryable();
+
+            if (!string.IsNullOrWhiteSpace(designationId))
+                empQuery = empQuery.Where(e => e.DesignationId == designationId);
+
+            if (!string.IsNullOrWhiteSpace(sectionId))
+                empQuery = empQuery.Where(e => e.SectionId == sectionId);
+
+            if (!string.IsNullOrWhiteSpace(designationId) || !string.IsNullOrWhiteSpace(sectionId))
+            {
+                ids = await empQuery
+                    .Select(e => e.EmployeeId)
+                    .Where(id => !string.IsNullOrWhiteSpace(id))
+                    .Distinct()
+                    .ToListAsync(cancellationToken);
+            }
+        }
+
         if (!ids.Any()) return Enumerable.Empty<EmployeeJobCardResult>();
 
         var employees = await _context.HrmEmployeeMasters
