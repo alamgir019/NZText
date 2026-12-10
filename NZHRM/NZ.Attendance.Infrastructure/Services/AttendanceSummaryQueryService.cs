@@ -290,36 +290,70 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
     }
 
     public async Task<IEnumerable<EmployeeJobCardResult>> GetMonthlyJobCardsAsync(
-    IEnumerable<string>? employeeIds,
-    int year,
-    int month,
-    string? designationId = null,
-    string? sectionId = null,
-    CancellationToken cancellationToken = default)
+        JobCardFilter filter,
+        CancellationToken cancellationToken = default)
     {
-        var ids = employeeIds?
+        var ids = filter.EmployeeIds?
             .Where(id => !string.IsNullOrWhiteSpace(id))
             .Distinct()
             .ToList() ?? new List<string>();
 
         if (!ids.Any())
         {
-            var empQuery = _context.HrmEmployeeEmployments.AsQueryable();
+            var query = from m in _context.HrmEmployeeMasters
+                        join emp in _context.HrmEmployeeEmployments
+                            on m.Id equals emp.EmployeeId into empJoin
+                        from emp in empJoin.DefaultIfEmpty()
+                        select new { m, emp };
 
-            if (!string.IsNullOrWhiteSpace(designationId))
-                empQuery = empQuery.Where(e => e.DesignationId == designationId);
-
-            if (!string.IsNullOrWhiteSpace(sectionId))
-                empQuery = empQuery.Where(e => e.SectionId == sectionId);
-
-            if (!string.IsNullOrWhiteSpace(designationId) || !string.IsNullOrWhiteSpace(sectionId))
+            if (!string.IsNullOrWhiteSpace(filter.Search))
             {
-                ids = await empQuery
-                    .Select(e => e.EmployeeId)
-                    .Where(id => !string.IsNullOrWhiteSpace(id))
-                    .Distinct()
-                    .ToListAsync(cancellationToken);
+                var term = filter.Search.Trim().ToLower();
+                query = query.Where(x =>
+                    x.m.EmployeeCode.ToLower().Contains(term) ||
+                    x.m.EmployeeName.ToLower().Contains(term));
             }
+
+            if (!string.IsNullOrWhiteSpace(filter.EmployeeType))
+                query = query.Where(x => x.m.EmployeeNature == filter.EmployeeType);
+
+            if (!string.IsNullOrWhiteSpace(filter.Status))
+                query = query.Where(x => x.m.Status == filter.Status);
+
+            if (!string.IsNullOrWhiteSpace(filter.UnitId))
+                query = query.Where(x => x.emp != null && x.emp.UnitId == filter.UnitId);
+
+            if (!string.IsNullOrWhiteSpace(filter.SubunitId))
+                query = query.Where(x => x.emp != null && x.emp.SubunitId == filter.SubunitId);
+
+            if (!string.IsNullOrWhiteSpace(filter.DepartmentId))
+                query = query.Where(x => x.emp != null && x.emp.DepartmentId == filter.DepartmentId);
+
+            if (!string.IsNullOrWhiteSpace(filter.SectionId))
+                query = query.Where(x => x.emp != null && x.emp.SectionId == filter.SectionId);
+
+            if (!string.IsNullOrWhiteSpace(filter.DesignationId))
+                query = query.Where(x => x.emp != null && x.emp.DesignationId == filter.DesignationId);
+
+            if (!string.IsNullOrWhiteSpace(filter.GradeId))
+                query = query.Where(x => x.emp != null && x.emp.GradeId == filter.GradeId);
+
+            if (!string.IsNullOrWhiteSpace(filter.ShiftId))
+                query = query.Where(x => x.emp != null && x.emp.ShiftId == filter.ShiftId);
+
+            if (!string.IsNullOrWhiteSpace(filter.GroupId))
+                query = query.Where(x => x.emp != null && x.emp.GroupId == filter.GroupId);
+
+            if (!string.IsNullOrWhiteSpace(filter.EmployeeCategory))
+                query = query.Where(x => x.emp != null && x.emp.EmployeeCategory == filter.EmployeeCategory);
+
+            if (filter.JoiningDate.HasValue)
+                query = query.Where(x => x.emp != null && x.emp.JoiningDate == filter.JoiningDate.Value);
+
+            ids = await query
+                .Select(x => x.m.Id)
+                .Distinct()
+                .ToListAsync(cancellationToken);
         }
 
         if (!ids.Any()) return Enumerable.Empty<EmployeeJobCardResult>();
@@ -337,8 +371,10 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
             .GroupBy(e => e.EmployeeId)
             .ToDictionary(g => g.Key, g => g.First());
 
-        var from = new DateOnly(year, month, 1);
-        var to = from.AddMonths(1).AddDays(-1);
+        var targetYear = filter.Year ?? filter.FromDate?.Year ?? DateTime.Today.Year;
+        var targetMonth = filter.Month ?? filter.FromDate?.Month ?? DateTime.Today.Month;
+        var from = filter.FromDate ?? new DateOnly(targetYear, targetMonth, 1);
+        var to = filter.ToDate ?? from.AddMonths(1).AddDays(-1);
 
         var allRecords = await _context.AttProcessedAttendances
             .Where(a => ids.Contains(a.EmployeeId)
@@ -469,8 +505,8 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
                 department,
                 grade,
                 primaryShiftName,
-                year,
-                month);
+                targetYear,
+                targetMonth);
 
             var totals = new EmployeeJobCardTotals(
                 presentDays,
