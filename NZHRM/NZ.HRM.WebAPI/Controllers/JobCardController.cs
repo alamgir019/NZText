@@ -24,23 +24,37 @@ public class JobCardController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetMonthlyJobCards(
         [FromQuery] List<string>? employeeIds,
-        [FromQuery] int year,
-        [FromQuery] int month,
+        [FromQuery] int? year = null,
+        [FromQuery] int? month = null,
+        [FromQuery] DateOnly? fromDate = null,
+        [FromQuery] DateOnly? toDate = null,
+        [FromQuery] string? search = null,
+        [FromQuery] string? unitId = null,
+        [FromQuery] string? subunitId = null,
+        [FromQuery] string? departmentId = null,
+        [FromQuery] string? sectionId = null,
         [FromQuery] string? designationId = null,
-        [FromQuery] string? sectionId = null)
+        [FromQuery] string? gradeId = null,
+        [FromQuery] string? shiftId = null,
+        [FromQuery] string? groupId = null,
+        [FromQuery] string? employeeType = null,
+        [FromQuery] string? employeeCategory = null,
+        [FromQuery] string? status = null,
+        [FromQuery] DateOnly? joiningDate = null)
     {
-        var hasEmployees = employeeIds != null && employeeIds.Any(id => !string.IsNullOrWhiteSpace(id));
-        var hasDesignation = !string.IsNullOrWhiteSpace(designationId);
-        var hasSection = !string.IsNullOrWhiteSpace(sectionId);
-
-        if (!hasEmployees && !hasDesignation && !hasSection)
-            return BadRequest(new { code = "FILTER_REQUIRED", message = "Provide employeeIds, designationId, or sectionId." });
-
-        if (month < 1 || month > 12)
+        if (month.HasValue && (month < 1 || month > 12))
             return BadRequest(new { code = "INVALID_MONTH", message = "Month must be between 1 and 12." });
 
-        var results = await _jobCardQuery.GetMonthlyJobCardsAsync(
-            employeeIds, year, month, designationId, sectionId, cancellationToken: default);
+        if (fromDate.HasValue && toDate.HasValue && fromDate > toDate)
+            return BadRequest(new { code = "INVALID_DATE_RANGE", message = "fromDate cannot be after toDate." });
+
+        var filter = new JobCardFilter(
+            employeeIds, year, month, fromDate, toDate,
+            search, unitId, subunitId, departmentId, sectionId,
+            designationId, gradeId, shiftId, groupId,
+            employeeType, employeeCategory, status, joiningDate);
+
+        var results = await _jobCardQuery.GetMonthlyJobCardsAsync(filter, cancellationToken: default);
 
         var resultList = results.ToList();
         if (resultList.Count == 0)
