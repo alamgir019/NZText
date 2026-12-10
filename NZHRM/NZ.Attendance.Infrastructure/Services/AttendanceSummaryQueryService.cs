@@ -414,11 +414,20 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
         var subunitsById = subunits.ToDictionary(s => s.Id, s => s);
         var unitsById = units.ToDictionary(u => u.Id, u => u);
 
-        var shiftIds = allRecords.Select(r => r.ShiftId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
+        var shiftIds = allRecords.Select(r => r.ShiftId)
+            .Concat(employments.Select(e => e.ShiftId))
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct()
+            .ToList();
         var shifts = shiftIds.Any()
             ? await _context.MstShifts.Where(s => shiftIds.Contains(s.Id)).ToListAsync(cancellationToken)
             : new List<MstShift>();
         var shiftsById = shifts.ToDictionary(s => s.Id, s => s);
+
+        var holidays = await _context.LevHolidayCalendars
+            .Where(h => h.IsActive && h.HolidayDate >= startDate && h.HolidayDate <= endDate)
+            .Select(h => new { h.HolidayDate, h.UnitId })
+            .ToListAsync(cancellationToken);
 
         var results = new List<EmployeeJobCardResult>();
 
@@ -459,40 +468,77 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
                 .Select(g => g.Key)
                 .FirstOrDefault() ?? employment?.ShiftId;
 
+            MstShift? primaryShift = null;
             var primaryShiftName = string.Empty;
-            if (!string.IsNullOrWhiteSpace(primaryShiftId) && shiftsById.TryGetValue(primaryShiftId!, out var primaryShift))
+            if (!string.IsNullOrWhiteSpace(primaryShiftId) && shiftsById.TryGetValue(primaryShiftId!, out primaryShift))
             {
                 primaryShiftName = $"{primaryShift.ShiftCode} {primaryShift.StartTime:HH:mm}-{primaryShift.EndTime:HH:mm}";
             }
 
-            var days = records.Select(r =>
-            {
-                shiftsById.TryGetValue(r.ShiftId ?? string.Empty, out var shift);
+            var recordsByDate = records
+                .GroupBy(r => r.AttendanceDate)
+                .ToDictionary(g => g.Key, g => g.First());
 
-                var dutyTime = TimeSpan.FromHours((double)r.WorkedHours);
-                var duration = r.ActualInTime.HasValue && r.ActualOutTime.HasValue
+            var days = new List<EmployeeJobCardDay>();
+            for (var date = startDate; date <= endDate; date = date.AddDays(1))
+            {
+                recordsByDate.TryGetValue(date, out var r);
+
+                MstShift? shift = null;
+                if (r != null && !string.IsNullOrWhiteSpace(r.ShiftId))
+                    shiftsById.TryGetValue(r.ShiftId, out shift);
+                shift ??= primaryShift;
+
+                var isWeeklyOff = !string.IsNullOrWhiteSpace(employment?.WeeklyOffDay)
+                    && date.DayOfWeek.ToString()
+                        .Equals(employment.WeeklyOffDay.Trim(), StringComparison.OrdinalIgnoreCase);
+
+                var isGazettedHoliday = holidays.Any(h =>
+                    h.HolidayDate == date &&
+                    (string.IsNullOrWhiteSpace(h.UnitId) || h.UnitId == employment?.UnitId));
+
+                var hasAnyPunch = r != null && (
+                    r.ActualInTime.HasValue
+                    || r.ActualOutTime.HasValue
+                    || r.AttendanceStatus == "P"
+                    || r.AttendanceStatus == "Present");
+
+                var hasCompletePunch = r != null && r.ActualInTime.HasValue && r.ActualOutTime.HasValue;
+
+                var status = isGazettedHoliday
+                    ? (hasAnyPunch ? "Holiday Attendance" : (isWeeklyOff ? "Weekly Off" : "Holiday"))
+                    : (isWeeklyOff
+                        ? (hasAnyPunch ? "Weekly Off Attendance" : "Weekly Off")
+                        : (r?.AttendanceStatus ?? "Absent"));
+
+                var dutyTime = TimeSpan.FromHours((double)(r?.WorkedHours ?? 0m));
+                var duration = hasCompletePunch
                     ? $"{(int)dutyTime.TotalHours:D2}:{dutyTime.Minutes:D2}"
                     : null;
 
-                return new EmployeeJobCardDay(
-                    r.AttendanceDate,
-                    r.AttendanceDate.ToString("dd/MM/yyyy") + " " + r.AttendanceDate.DayOfWeek.ToString().Substring(0, 2),
-                    r.AttendanceStatus,
-                    r.ActualInTime.HasValue ? TimeOnly.FromDateTime(r.ActualInTime.Value) : null,
+                var otPayableHours = (status == "Weekly Off Attendance" || status == "Holiday Attendance") && !hasCompletePunch
+                    ? 0m
+                    : (r?.OtPayableHours ?? 0m);
+
+                days.Add(new EmployeeJobCardDay(
+                    date,
+                    date.ToString("dd/MM/yyyy") + " " + date.DayOfWeek.ToString().Substring(0, 2),
+                    status,
+                    r?.ActualInTime.HasValue == true ? TimeOnly.FromDateTime(r.ActualInTime.Value) : null,
                     shift?.StartTime,
                     shift?.EndTime,
                     shift?.ShiftName,
-                    r.ActualOutTime,
-                    r.ActualOutTime.HasValue ? TimeOnly.FromDateTime(r.ActualOutTime.Value) : null,
+                    r?.ActualOutTime,
+                    r?.ActualOutTime.HasValue == true ? TimeOnly.FromDateTime(r.ActualOutTime.Value) : null,
                     duration,
-                    r.OtPayableHours);
-            }).ToList();
+                    otPayableHours));
+            }
 
             var presentDays = days.Count(d => d.Status == "P" || d.Status == "Present");
             var absentDays = days.Count(d => d.Status == "A" || d.Status == "Absent");
             var leaveDays = days.Count(d => d.Status == "L" || d.Status == "Leave");
-            var gazetteHolidayDays = days.Count(d => d.Status == "GH" || d.Status == "Holiday");
-            var weeklyHolidayDays = days.Count(d => d.Status == "WH" || d.Status == "WeeklyOff");
+            var gazetteHolidayDays = days.Count(d => d.Status == "GH" || d.Status == "Holiday" || d.Status == "Holiday Attendance");
+            var weeklyHolidayDays = days.Count(d => d.Status == "WH" || d.Status == "WeeklyOff" || d.Status == "Weekly Off" || d.Status == "Weekly Off Attendance");
             var totalWorkedHours = records.Sum(r => r.WorkedHours);
             var totalOtHours = days.Sum(d => d.OtPayableHours);
 
