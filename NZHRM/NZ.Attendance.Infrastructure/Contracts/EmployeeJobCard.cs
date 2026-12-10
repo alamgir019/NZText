@@ -7,10 +7,8 @@ namespace NZ.Attendance.Infrastructure.Contracts;
 
 public record JobCardFilter(
     IEnumerable<string>? EmployeeIds = null,
-    int? Year = null,
-    int? Month = null,
-    DateOnly? FromDate = null,
-    DateOnly? ToDate = null,
+    DateOnly? StartDate = null,
+    DateOnly? EndDate = null,
     string? Search = null,
     string? UnitId = null,
     string? SubunitId = null,
@@ -47,8 +45,8 @@ public record EmployeeJobCardHeader(
     string Department,
     string Grade,
     string ShiftName,
-    int Year,
-    int Month);
+    DateOnly StartDate,
+    DateOnly EndDate);
 
 public record EmployeeJobCardDay(
     DateOnly AttendanceDate,
