@@ -371,15 +371,16 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
             .GroupBy(e => e.EmployeeId)
             .ToDictionary(g => g.Key, g => g.First());
 
-        var targetYear = filter.Year ?? filter.FromDate?.Year ?? DateTime.Today.Year;
-        var targetMonth = filter.Month ?? filter.FromDate?.Month ?? DateTime.Today.Month;
-        var from = filter.FromDate ?? new DateOnly(targetYear, targetMonth, 1);
-        var to = filter.ToDate ?? from.AddMonths(1).AddDays(-1);
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var endDate = filter.EndDate ?? (filter.StartDate.HasValue
+            ? filter.StartDate.Value.AddMonths(1).AddDays(-1)
+            : new DateOnly(today.Year, today.Month, 1).AddMonths(1).AddDays(-1));
+        var startDate = filter.StartDate ?? new DateOnly(endDate.Year, endDate.Month, 1);
 
         var allRecords = await _context.AttProcessedAttendances
             .Where(a => ids.Contains(a.EmployeeId)
-                     && a.AttendanceDate >= from
-                     && a.AttendanceDate <= to)
+                     && a.AttendanceDate >= startDate
+                     && a.AttendanceDate <= endDate)
             .OrderBy(a => a.AttendanceDate)
             .ToListAsync(cancellationToken);
         var recordsByEmployee = allRecords.GroupBy(r => r.EmployeeId).ToDictionary(g => g.Key, g => g.ToList());
@@ -505,8 +506,8 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
                 department,
                 grade,
                 primaryShiftName,
-                targetYear,
-                targetMonth);
+                startDate,
+                endDate);
 
             var totals = new EmployeeJobCardTotals(
                 presentDays,
