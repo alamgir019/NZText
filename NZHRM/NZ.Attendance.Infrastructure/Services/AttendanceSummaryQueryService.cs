@@ -132,8 +132,8 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
             {
                 DepartmentId = g.Key,
                 TotalEmployees = g.Select(x => x.EmployeeId).Distinct().Count(),
-                PresentCount = g.Count(x => IsPresent(x.ActualInTime.HasValue ? TimeOnly.FromDateTime(x.ActualInTime.Value) : null)),
-                AbsentCount = g.Count(x => !IsPresent(x.ActualInTime.HasValue ? TimeOnly.FromDateTime(x.ActualInTime.Value) : null)),
+                PresentCount = g.Count(x => IsPresent(ToDhakaTimeOnly(x.ActualInTime))),
+                AbsentCount = g.Count(x => !IsPresent(ToDhakaTimeOnly(x.ActualInTime))),
                 OnOtCount = g.Count(x => x.OtPayableHours > 0)
             }).ToList();
 
@@ -524,12 +524,12 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
                     date,
                     date.ToString("dd/MM/yyyy") + " " + date.DayOfWeek.ToString().Substring(0, 2),
                     status,
-                    r?.ActualInTime.HasValue == true ? TimeOnly.FromDateTime(r.ActualInTime.Value) : null,
+                    ToDhakaTimeOnly(r?.ActualInTime),
                     shift?.StartTime,
                     shift?.EndTime,
                     shift?.ShiftName,
                     r?.ActualOutTime,
-                    r?.ActualOutTime.HasValue == true ? TimeOnly.FromDateTime(r.ActualOutTime.Value) : null,
+                    ToDhakaTimeOnly(r?.ActualOutTime),
                     duration,
                     otPayableHours));
             }
@@ -568,5 +568,14 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
         }
 
         return results;
+    }
+
+    private static TimeOnly? ToDhakaTimeOnly(DateTime? dt)
+    {
+        if (!dt.HasValue) return null;
+        var val = dt.Value;
+        if (val.Kind == DateTimeKind.Utc)
+            val = val.AddHours(6);
+        return TimeOnly.FromDateTime(val);
     }
 }
