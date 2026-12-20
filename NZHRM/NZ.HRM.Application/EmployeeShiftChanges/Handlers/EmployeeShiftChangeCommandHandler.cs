@@ -383,7 +383,7 @@ public class EmployeeShiftChangeCommandHandler
 				|| string.Equals(s.ShiftType, "Roster", StringComparison.OrdinalIgnoreCase))
 			.ToList();
 
-		var requiredCodes = new[] { "A", "B", "C" };
+		var requiredCodes = new[] { "SA", "SB", "SC" };
 		var sequence = requiredCodes
 			.Select(code => rosterShifts.FirstOrDefault(s => string.Equals(s.ShiftCode, code, StringComparison.OrdinalIgnoreCase)))
 			.ToList();
