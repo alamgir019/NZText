@@ -23,17 +23,33 @@ public class JobCardController : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetMonthlyJobCards(
-        [FromQuery] List<string> employeeIds,
-        [FromQuery] int year,
-        [FromQuery] int month)
+        [FromQuery] List<string>? employeeIds,
+        [FromQuery] DateOnly? startDate = null,
+        [FromQuery] DateOnly? endDate = null,
+        [FromQuery] string? search = null,
+        [FromQuery] string? unitId = null,
+        [FromQuery] string? subunitId = null,
+        [FromQuery] string? departmentId = null,
+        [FromQuery] string? sectionId = null,
+        [FromQuery] string? designationId = null,
+        [FromQuery] string? gradeId = null,
+        [FromQuery] string? shiftId = null,
+        [FromQuery] string? groupId = null,
+        [FromQuery] string? employeeType = null,
+        [FromQuery] string? employeeCategory = null,
+        [FromQuery] string? status = null,
+        [FromQuery] DateOnly? joiningDate = null)
     {
-        if (employeeIds == null || employeeIds.Count == 0 || employeeIds.All(string.IsNullOrWhiteSpace))
-            return BadRequest(new { code = "EMPLOYEE_REQUIRED", message = "At least one employeeId is required." });
+        if (startDate.HasValue && endDate.HasValue && startDate > endDate)
+            return BadRequest(new { code = "INVALID_DATE_RANGE", message = "startDate cannot be after endDate." });
 
-        if (month < 1 || month > 12)
-            return BadRequest(new { code = "INVALID_MONTH", message = "Month must be between 1 and 12." });
+        var filter = new JobCardFilter(
+            employeeIds, startDate, endDate,
+            search, unitId, subunitId, departmentId, sectionId,
+            designationId, gradeId, shiftId, groupId,
+            employeeType, employeeCategory, status, joiningDate);
 
-        var results = await _jobCardQuery.GetMonthlyJobCardsAsync(employeeIds, year, month, cancellationToken: default);
+        var results = await _jobCardQuery.GetMonthlyJobCardsAsync(filter, cancellationToken: default);
 
         var resultList = results.ToList();
         if (resultList.Count == 0)

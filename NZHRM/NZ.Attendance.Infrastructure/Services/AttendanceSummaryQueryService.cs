@@ -290,12 +290,72 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
     }
 
     public async Task<IEnumerable<EmployeeJobCardResult>> GetMonthlyJobCardsAsync(
-        IEnumerable<string> employeeIds,
-        int year,
-        int month,
+        JobCardFilter filter,
         CancellationToken cancellationToken = default)
     {
-        var ids = employeeIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
+        var ids = filter.EmployeeIds?
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct()
+            .ToList() ?? new List<string>();
+
+        if (!ids.Any())
+        {
+            var query = from m in _context.HrmEmployeeMasters
+                        join emp in _context.HrmEmployeeEmployments
+                            on m.Id equals emp.EmployeeId into empJoin
+                        from emp in empJoin.DefaultIfEmpty()
+                        select new { m, emp };
+
+            if (!string.IsNullOrWhiteSpace(filter.Search))
+            {
+                var term = filter.Search.Trim().ToLower();
+                query = query.Where(x =>
+                    x.m.EmployeeCode.ToLower().Contains(term) ||
+                    x.m.EmployeeName.ToLower().Contains(term));
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.EmployeeType))
+                query = query.Where(x => x.m.EmployeeNature == filter.EmployeeType);
+
+            if (!string.IsNullOrWhiteSpace(filter.Status))
+                query = query.Where(x => x.m.Status == filter.Status);
+
+            if (!string.IsNullOrWhiteSpace(filter.UnitId))
+                query = query.Where(x => x.emp != null && x.emp.UnitId == filter.UnitId);
+
+            if (!string.IsNullOrWhiteSpace(filter.SubunitId))
+                query = query.Where(x => x.emp != null && x.emp.SubunitId == filter.SubunitId);
+
+            if (!string.IsNullOrWhiteSpace(filter.DepartmentId))
+                query = query.Where(x => x.emp != null && x.emp.DepartmentId == filter.DepartmentId);
+
+            if (!string.IsNullOrWhiteSpace(filter.SectionId))
+                query = query.Where(x => x.emp != null && x.emp.SectionId == filter.SectionId);
+
+            if (!string.IsNullOrWhiteSpace(filter.DesignationId))
+                query = query.Where(x => x.emp != null && x.emp.DesignationId == filter.DesignationId);
+
+            if (!string.IsNullOrWhiteSpace(filter.GradeId))
+                query = query.Where(x => x.emp != null && x.emp.GradeId == filter.GradeId);
+
+            if (!string.IsNullOrWhiteSpace(filter.ShiftId))
+                query = query.Where(x => x.emp != null && x.emp.ShiftId == filter.ShiftId);
+
+            if (!string.IsNullOrWhiteSpace(filter.GroupId))
+                query = query.Where(x => x.emp != null && x.emp.GroupId == filter.GroupId);
+
+            if (!string.IsNullOrWhiteSpace(filter.EmployeeCategory))
+                query = query.Where(x => x.emp != null && x.emp.EmployeeCategory == filter.EmployeeCategory);
+
+            if (filter.JoiningDate.HasValue)
+                query = query.Where(x => x.emp != null && x.emp.JoiningDate == filter.JoiningDate.Value);
+
+            ids = await query
+                .Select(x => x.m.Id)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+        }
+
         if (!ids.Any()) return Enumerable.Empty<EmployeeJobCardResult>();
 
         var employees = await _context.HrmEmployeeMasters
@@ -311,13 +371,16 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
             .GroupBy(e => e.EmployeeId)
             .ToDictionary(g => g.Key, g => g.First());
 
-        var from = new DateOnly(year, month, 1);
-        var to = from.AddMonths(1).AddDays(-1);
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var endDate = filter.EndDate ?? (filter.StartDate.HasValue
+            ? filter.StartDate.Value.AddMonths(1).AddDays(-1)
+            : new DateOnly(today.Year, today.Month, 1).AddMonths(1).AddDays(-1));
+        var startDate = filter.StartDate ?? new DateOnly(endDate.Year, endDate.Month, 1);
 
         var allRecords = await _context.AttProcessedAttendances
             .Where(a => ids.Contains(a.EmployeeId)
-                     && a.AttendanceDate >= from
-                     && a.AttendanceDate <= to)
+                     && a.AttendanceDate >= startDate
+                     && a.AttendanceDate <= endDate)
             .OrderBy(a => a.AttendanceDate)
             .ToListAsync(cancellationToken);
         var recordsByEmployee = allRecords.GroupBy(r => r.EmployeeId).ToDictionary(g => g.Key, g => g.ToList());
@@ -351,11 +414,20 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
         var subunitsById = subunits.ToDictionary(s => s.Id, s => s);
         var unitsById = units.ToDictionary(u => u.Id, u => u);
 
-        var shiftIds = allRecords.Select(r => r.ShiftId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
+        var shiftIds = allRecords.Select(r => r.ShiftId)
+            .Concat(employments.Select(e => e.ShiftId))
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct()
+            .ToList();
         var shifts = shiftIds.Any()
             ? await _context.MstShifts.Where(s => shiftIds.Contains(s.Id)).ToListAsync(cancellationToken)
             : new List<MstShift>();
         var shiftsById = shifts.ToDictionary(s => s.Id, s => s);
+
+        var holidays = await _context.LevHolidayCalendars
+            .Where(h => h.IsActive && h.HolidayDate >= startDate && h.HolidayDate <= endDate)
+            .Select(h => new { h.HolidayDate, h.UnitId })
+            .ToListAsync(cancellationToken);
 
         var results = new List<EmployeeJobCardResult>();
 
@@ -396,39 +468,77 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
                 .Select(g => g.Key)
                 .FirstOrDefault() ?? employment?.ShiftId;
 
+            MstShift? primaryShift = null;
             var primaryShiftName = string.Empty;
-            if (!string.IsNullOrWhiteSpace(primaryShiftId) && shiftsById.TryGetValue(primaryShiftId!, out var primaryShift))
+            if (!string.IsNullOrWhiteSpace(primaryShiftId) && shiftsById.TryGetValue(primaryShiftId!, out primaryShift))
             {
                 primaryShiftName = $"{primaryShift.ShiftCode} {primaryShift.StartTime:HH:mm}-{primaryShift.EndTime:HH:mm}";
             }
 
-            var days = records.Select(r =>
-            {
-                shiftsById.TryGetValue(r.ShiftId ?? string.Empty, out var shift);
+            var recordsByDate = records
+                .GroupBy(r => r.AttendanceDate)
+                .ToDictionary(g => g.Key, g => g.First());
 
-                var dutyTime = TimeSpan.FromHours((double)r.WorkedHours);
-                var duration = r.ActualInTime.HasValue && r.ActualOutTime.HasValue
+            var days = new List<EmployeeJobCardDay>();
+            for (var date = startDate; date <= endDate; date = date.AddDays(1))
+            {
+                recordsByDate.TryGetValue(date, out var r);
+
+                MstShift? shift = null;
+                if (r != null && !string.IsNullOrWhiteSpace(r.ShiftId))
+                    shiftsById.TryGetValue(r.ShiftId, out shift);
+                shift ??= primaryShift;
+
+                var isWeeklyOff = !string.IsNullOrWhiteSpace(employment?.WeeklyOffDay)
+                    && date.DayOfWeek.ToString()
+                        .Equals(employment.WeeklyOffDay.Trim(), StringComparison.OrdinalIgnoreCase);
+
+                var isGazettedHoliday = holidays.Any(h =>
+                    h.HolidayDate == date &&
+                    (string.IsNullOrWhiteSpace(h.UnitId) || h.UnitId == employment?.UnitId));
+
+                var hasAnyPunch = r != null && (
+                    r.ActualInTime.HasValue
+                    || r.ActualOutTime.HasValue
+                    || r.AttendanceStatus == "P"
+                    || r.AttendanceStatus == "Present");
+
+                var hasCompletePunch = r != null && r.ActualInTime.HasValue && r.ActualOutTime.HasValue;
+
+                var status = isGazettedHoliday
+                    ? (hasAnyPunch ? "Holiday Attendance" : (isWeeklyOff ? "Weekly Off" : "Holiday"))
+                    : (isWeeklyOff
+                        ? (hasAnyPunch ? "Weekly Off Attendance" : "Weekly Off")
+                        : (r?.AttendanceStatus ?? "Absent"));
+
+                var dutyTime = TimeSpan.FromHours((double)(r?.WorkedHours ?? 0m));
+                var duration = hasCompletePunch
                     ? $"{(int)dutyTime.TotalHours:D2}:{dutyTime.Minutes:D2}"
                     : null;
 
-                return new EmployeeJobCardDay(
-                    r.AttendanceDate,
-                    r.AttendanceDate.ToString("dd/MM/yyyy") + " " + r.AttendanceDate.DayOfWeek.ToString().Substring(0, 2),
-                    r.AttendanceStatus,
-                    r.ActualInTime.HasValue ? TimeOnly.FromDateTime(r.ActualInTime.Value) : null,
+                var otPayableHours = (status == "Weekly Off Attendance" || status == "Holiday Attendance") && !hasCompletePunch
+                    ? 0m
+                    : (r?.OtPayableHours ?? 0m);
+
+                days.Add(new EmployeeJobCardDay(
+                    date,
+                    date.ToString("dd/MM/yyyy") + " " + date.DayOfWeek.ToString().Substring(0, 2),
+                    status,
+                    r?.ActualInTime.HasValue == true ? TimeOnly.FromDateTime(r.ActualInTime.Value) : null,
                     shift?.StartTime,
                     shift?.EndTime,
-                    r.ActualOutTime,
-                    r.ActualOutTime.HasValue ? TimeOnly.FromDateTime(r.ActualOutTime.Value) : null,
+                    shift?.ShiftName,
+                    r?.ActualOutTime,
+                    r?.ActualOutTime.HasValue == true ? TimeOnly.FromDateTime(r.ActualOutTime.Value) : null,
                     duration,
-                    r.OtPayableHours);
-            }).ToList();
+                    otPayableHours));
+            }
 
             var presentDays = days.Count(d => d.Status == "P" || d.Status == "Present");
             var absentDays = days.Count(d => d.Status == "A" || d.Status == "Absent");
             var leaveDays = days.Count(d => d.Status == "L" || d.Status == "Leave");
-            var gazetteHolidayDays = days.Count(d => d.Status == "GH" || d.Status == "Holiday");
-            var weeklyHolidayDays = days.Count(d => d.Status == "WH" || d.Status == "WeeklyOff");
+            var gazetteHolidayDays = days.Count(d => d.Status == "GH" || d.Status == "Holiday" || d.Status == "Holiday Attendance");
+            var weeklyHolidayDays = days.Count(d => d.Status == "WH" || d.Status == "WeeklyOff" || d.Status == "Weekly Off" || d.Status == "Weekly Off Attendance");
             var totalWorkedHours = records.Sum(r => r.WorkedHours);
             var totalOtHours = days.Sum(d => d.OtPayableHours);
 
@@ -442,8 +552,8 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
                 department,
                 grade,
                 primaryShiftName,
-                year,
-                month);
+                startDate,
+                endDate);
 
             var totals = new EmployeeJobCardTotals(
                 presentDays,

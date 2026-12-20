@@ -5,12 +5,28 @@ using System.Threading.Tasks;
 
 namespace NZ.Attendance.Infrastructure.Contracts;
 
+public record JobCardFilter(
+    IEnumerable<string>? EmployeeIds = null,
+    DateOnly? StartDate = null,
+    DateOnly? EndDate = null,
+    string? Search = null,
+    string? UnitId = null,
+    string? SubunitId = null,
+    string? DepartmentId = null,
+    string? SectionId = null,
+    string? DesignationId = null,
+    string? GradeId = null,
+    string? ShiftId = null,
+    string? GroupId = null,
+    string? EmployeeType = null,
+    string? EmployeeCategory = null,
+    string? Status = null,
+    DateOnly? JoiningDate = null);
+
 public interface IEmployeeJobCardQuery
 {
     Task<IEnumerable<EmployeeJobCardResult>> GetMonthlyJobCardsAsync(
-        IEnumerable<string> employeeIds,
-        int year,
-        int month,
+        JobCardFilter filter,
         CancellationToken cancellationToken = default);
 }
 
@@ -29,8 +45,8 @@ public record EmployeeJobCardHeader(
     string Department,
     string Grade,
     string ShiftName,
-    int Year,
-    int Month);
+    DateOnly StartDate,
+    DateOnly EndDate);
 
 public record EmployeeJobCardDay(
     DateOnly AttendanceDate,
@@ -39,6 +55,7 @@ public record EmployeeJobCardDay(
     TimeOnly? ActualInTime,
     TimeOnly? ShiftStartTime,
     TimeOnly? ShiftEndTime,
+    string? ShiftName,
     DateTime? ActualOutTime,
     TimeOnly? ActualOutTimeOnly,
     string? Duration,
