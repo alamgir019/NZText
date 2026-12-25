@@ -385,6 +385,31 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
             .ToListAsync(cancellationToken);
         var recordsByEmployee = allRecords.GroupBy(r => r.EmployeeId).ToDictionary(g => g.Key, g => g.ToList());
 
+        var subsequentAttendances = await _context.AttProcessedAttendances
+            .AsNoTracking()
+            .Where(a => ids.Contains(a.EmployeeId)
+                     && a.AttendanceDate > endDate
+                     && a.AttendanceDate <= endDate.AddDays(2))
+            .Select(a => new { a.EmployeeId, a.ActualInTime })
+            .ToListAsync(cancellationToken);
+        var attendanceStartsByEmployee = allRecords
+            .Select(a => new { a.EmployeeId, a.ActualInTime })
+            .Concat(subsequentAttendances)
+            .Where(a => a.ActualInTime.HasValue)
+            .GroupBy(a => a.EmployeeId)
+            .ToDictionary(g => g.Key, g => g.Select(a => a.ActualInTime!.Value).OrderBy(t => t).ToList());
+
+        var processedPunches = await _context.AttProcessedPunches
+            .AsNoTracking()
+            .Where(p => ids.Contains(p.EmployeeId)
+                     && p.PunchDate >= startDate
+                     && p.PunchDate <= endDate.AddDays(2))
+            .Select(p => new JobCardPunch(p.EmployeeId, p.Id, p.PunchDate, p.RawPunchTime, p.AdjustedPunchTime, p.PunchType))
+            .ToListAsync(cancellationToken);
+        var punchesByEmployeeAndDate = processedPunches
+            .GroupBy(p => (p.EmployeeId, p.PunchDate))
+            .ToDictionary(g => g.Key, g => g.OrderBy(p => p.RawPunchTime).ThenBy(p => p.Id).ToList());
+
         // Resolve lookups once for all employees to avoid repeated queries
         var departmentIds = employments.Select(e => e.DepartmentId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
         var designationIds = employments.Select(e => e.DesignationId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
@@ -478,6 +503,7 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
             var recordsByDate = records
                 .GroupBy(r => r.AttendanceDate)
                 .ToDictionary(g => g.Key, g => g.First());
+            attendanceStartsByEmployee.TryGetValue(employee.Id, out var attendanceStarts);
 
             var days = new List<EmployeeJobCardDay>();
             for (var date = startDate; date <= endDate; date = date.AddDays(1))
@@ -520,6 +546,12 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
                     ? 0m
                     : (r?.OtPayableHours ?? 0m);
 
+                var dayPunches = Enumerable.Range(0, 3)
+                    .SelectMany(offset => punchesByEmployeeAndDate.TryGetValue((employee.Id, date.AddDays(offset)), out var punches)
+                        ? punches : Enumerable.Empty<JobCardPunch>())
+                    .ToList();
+                var (otInTime, otOutTime) = GetOtTimes(date, shift, r?.ActualInTime, r?.ActualOutTime, dayPunches, attendanceStarts);
+
                 days.Add(new EmployeeJobCardDay(
                     date,
                     date.ToString("dd/MM/yyyy") + " " + date.DayOfWeek.ToString().Substring(0, 2),
@@ -531,7 +563,9 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
                     r?.ActualOutTime,
                     r?.ActualOutTime.HasValue == true ? TimeOnly.FromDateTime(r.ActualOutTime.Value) : null,
                     duration,
-                    otPayableHours));
+                    otPayableHours,
+                    otInTime,
+                    otOutTime));
             }
 
             var presentDays = days.Count(d => d.Status == "P" || d.Status == "Present");
@@ -569,4 +603,88 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
 
         return results;
     }
+
+    private sealed record JobCardPunch(
+        string EmployeeId,
+        string Id,
+        DateOnly PunchDate,
+        TimeOnly RawPunchTime,
+        TimeOnly AdjustedPunchTime,
+        string PunchType)
+    {
+        public DateTime RawDateTime => PunchDate.ToDateTime(RawPunchTime);
+    }
+
+    private static (TimeOnly? InTime, TimeOnly? OutTime) GetOtTimes(
+        DateOnly attendanceDate,
+        MstShift? shift,
+        DateTime? actualIn,
+        DateTime? actualOut,
+        IReadOnlyList<JobCardPunch> punches,
+        IReadOnlyList<DateTime>? attendanceStarts)
+    {
+        if (shift == null || !actualIn.HasValue || !actualOut.HasValue)
+            return (null, null);
+
+        var shiftStart = attendanceDate.ToDateTime(shift.StartTime);
+        var shiftEndDate = shift.EndTime < shift.StartTime ? attendanceDate.AddDays(1) : attendanceDate;
+        var shiftEnd = shiftEndDate.ToDateTime(shift.EndTime);
+        var dayStart = attendanceDate.ToDateTime(new TimeOnly(6, 0));
+        var dayEnd = dayStart.AddDays(1);
+        var outLimit = dayEnd.AddDays(1);
+        var nextAttendanceStart = attendanceStarts?.FirstOrDefault(t => t > actualOut.Value);
+        if (nextAttendanceStart.HasValue && nextAttendanceStart.Value != default && nextAttendanceStart.Value < outLimit)
+            outLimit = nextAttendanceStart.Value;
+
+        JobCardPunch? firstOtIn = null;
+        JobCardPunch? lastOtOut = null;
+        foreach (var punch in punches)
+        {
+            var time = punch.RawDateTime;
+            if (time < dayStart || time >= outLimit)
+                continue;
+
+            if (time < dayEnd && IsPunchType(punch, "In"))
+            {
+                var beforeShift = time < shiftStart && time < actualIn.Value;
+                var afterShift = time >= shiftEnd && time > actualOut.Value;
+                if (!beforeShift && !afterShift)
+                    continue;
+
+                var sessionEnd = beforeShift
+                    ? (actualIn.Value < shiftStart ? actualIn.Value : shiftStart)
+                    : outLimit;
+                var matchingOut = punches.LastOrDefault(p => IsPunchType(p, "Out")
+                    && p.RawDateTime > time && p.RawDateTime < sessionEnd);
+                if (matchingOut != null)
+                {
+                    firstOtIn ??= punch;
+                    if (lastOtOut == null || matchingOut.RawDateTime > lastOtOut.RawDateTime)
+                        lastOtOut = matchingOut;
+                }
+            }
+        }
+
+        if (firstOtIn != null && lastOtOut != null)
+            return (firstOtIn.AdjustedPunchTime, lastOtOut.AdjustedPunchTime);
+
+        var attendanceOut = punches.FirstOrDefault(p => IsPunchType(p, "Out") && p.RawDateTime == actualOut.Value);
+        if (attendanceOut == null)
+            return (null, null);
+
+        var adjustedOut = attendanceOut.PunchDate.ToDateTime(attendanceOut.AdjustedPunchTime);
+        var adjustment = adjustedOut - actualOut.Value;
+        if (adjustment > TimeSpan.FromHours(12))
+            adjustedOut = adjustedOut.AddDays(-1);
+        else if (adjustment < -TimeSpan.FromHours(12))
+            adjustedOut = adjustedOut.AddDays(1);
+
+        var otStart = actualIn.Value > shiftEnd ? actualIn.Value : shiftEnd;
+        return adjustedOut > otStart
+            ? (TimeOnly.FromDateTime(otStart), TimeOnly.FromDateTime(adjustedOut))
+            : (null, null);
+    }
+
+    private static bool IsPunchType(JobCardPunch punch, string type) =>
+        string.Equals(punch.PunchType?.Trim(), type, StringComparison.OrdinalIgnoreCase);
 }

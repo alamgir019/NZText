@@ -59,7 +59,9 @@ public record EmployeeJobCardDay(
     DateTime? ActualOutTime,
     TimeOnly? ActualOutTimeOnly,
     string? Duration,
-    decimal OtPayableHours);
+    decimal OtPayableHours,
+    TimeOnly? OtInTime,
+    TimeOnly? OtOutTime);
 
 public record EmployeeJobCardTotals(
     int PresentDays,
