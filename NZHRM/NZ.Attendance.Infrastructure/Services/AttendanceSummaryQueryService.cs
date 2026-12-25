@@ -679,6 +679,9 @@ public class AttendanceSummaryQueryService : IAttendanceSummaryQuery, IAttendanc
         else if (adjustment < -TimeSpan.FromHours(12))
             adjustedOut = adjustedOut.AddDays(1);
 
+        if (actualIn.Value < shiftStart)
+            return (TimeOnly.FromDateTime(actualIn.Value), shift.StartTime);
+
         var otStart = actualIn.Value > shiftEnd ? actualIn.Value : shiftEnd;
         return adjustedOut > otStart
             ? (TimeOnly.FromDateTime(otStart), TimeOnly.FromDateTime(adjustedOut))
